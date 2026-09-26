@@ -3708,6 +3708,7 @@ ble_gap_rx_data_len_change(const struct ble_hci_ev_le_subev_data_len_chg *ev)
 
     memset(&event, 0, sizeof event);
     event.type = BLE_GAP_EVENT_DATA_LEN_CHG;
+    event.data_len_chg.conn_handle = conn_handle;
     event.data_len_chg.max_tx_octets = le16toh(ev->max_tx_octets);
     event.data_len_chg.max_rx_octets = le16toh(ev->max_rx_octets);
     event.data_len_chg.max_tx_time = le16toh(ev->max_tx_time);
