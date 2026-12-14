@@ -39,6 +39,7 @@ typedef struct {
     struct ble_npl_event flow_ev;             /* Event for flow handling */
 #if !MYNEWT_VAL(MP_RUNTIME_ALLOC)
     uint16_t mbuf_conn_handle[MYNEWT_VAL(BLE_TRANSPORT_ACL_FROM_LL_COUNT)];
+    uint8_t mbuf_rx_pending[MYNEWT_VAL(BLE_TRANSPORT_ACL_FROM_LL_COUNT)];
 #endif
 } ble_hs_flow_ctx_t;
 
@@ -49,6 +50,7 @@ static ble_hs_flow_ctx_t  *ble_hs_flow_ctx;
 #define ble_hs_flow_ev                   (ble_hs_flow_ctx->flow_ev)
 #if !MYNEWT_VAL(MP_RUNTIME_ALLOC)
 #define ble_hs_flow_mbuf_conn_handle     (ble_hs_flow_ctx->mbuf_conn_handle)
+#define ble_hs_flow_mbuf_rx_pending      (ble_hs_flow_ctx->mbuf_rx_pending)
 #endif
 #else
 /**
@@ -65,6 +67,14 @@ static struct ble_npl_event ble_hs_flow_ev;
 #if !MYNEWT_VAL(MP_RUNTIME_ALLOC)
 /* Connection handle associated with each mbuf in ACL pool */
 static uint16_t ble_hs_flow_mbuf_conn_handle[ MYNEWT_VAL(BLE_TRANSPORT_ACL_FROM_LL_COUNT) ];
+
+/**
+ * Whether each mbuf in the ACL pool holds a received data packet that has not
+ * been reported to the controller yet.  The host also takes mbufs from this
+ * pool itself, for example when a response built in the request's buffer
+ * grows past it.  Freeing those must not count as a completed packet.
+ */
+static uint8_t ble_hs_flow_mbuf_rx_pending[ MYNEWT_VAL(BLE_TRANSPORT_ACL_FROM_LL_COUNT) ];
 #endif
 #endif
 
@@ -207,6 +217,8 @@ ble_hs_flow_acl_free(struct os_mempool_ext *mpe, void *data, void *arg)
     #else
     int idx = ble_hs_flow_mbuf_index(om);
     conn_handle = ble_hs_flow_mbuf_conn_handle[idx];
+    uint8_t rx_pending = ble_hs_flow_mbuf_rx_pending[idx];
+    ble_hs_flow_mbuf_rx_pending[idx] = 0;
     #endif
 
     /* Free the mbuf back to its pool. */
@@ -214,6 +226,13 @@ ble_hs_flow_acl_free(struct os_mempool_ext *mpe, void *data, void *arg)
     if (rc != 0) {
         return rc;
     }
+
+    #if !MYNEWT_VAL(MP_RUNTIME_ALLOC)
+    /* Only a buffer that carried a received packet completes one. */
+    if (!rx_pending) {
+        return 0;
+    }
+    #endif
 
     /* Allow nested locks - there are too many places where acl buffers can get
      * freed.
@@ -262,6 +281,7 @@ ble_hs_flow_track_data_mbuf(struct os_mbuf *om)
 
     hdr = (void *)om->om_data;
     ble_hs_flow_mbuf_conn_handle[idx] = BLE_HCI_DATA_HANDLE(hdr->hdh_handle_pb_bc);
+    ble_hs_flow_mbuf_rx_pending[idx] = 1;
 #endif
 }
 
