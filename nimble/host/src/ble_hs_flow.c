@@ -338,13 +338,29 @@ ble_hs_flow_acl_free(struct os_mempool_ext *mpe, void *data, void *arg)
 void
 ble_hs_flow_connection_broken(uint16_t conn_handle)
 {
-#if MYNEWT_VAL(BLE_HS_FLOW_CTRL) &&                 \
-    MYNEWT_VAL(BLE_HS_FLOW_CTRL_TX_ON_DISCONNECT)
+#if MYNEWT_VAL(BLE_HS_FLOW_CTRL)
     ble_hs_lock();
-    int rc = ble_hs_flow_tx_num_comp_pkts();
-    if (rc != 0) {
-        ble_hs_sched_reset(rc);
+#if MYNEWT_VAL(BLE_HS_FLOW_CTRL_TX_ON_DISCONNECT)
+    {
+        uint16_t snapshot = ble_hs_flow_num_completed_pkts;
+        int rc = ble_hs_flow_tx_num_comp_pkts();
+        /* Decrement unconditionally to prevent counter overflow during async reset window */
+        ble_hs_flow_num_completed_pkts = (ble_hs_flow_num_completed_pkts >= snapshot) ?
+            ble_hs_flow_num_completed_pkts - snapshot : 0;
+        if (rc != 0) {
+            ble_hs_sched_reset(rc);
+        }
     }
+#else
+    {
+        struct ble_hs_conn *conn = ble_hs_conn_find(conn_handle);
+        if (conn != NULL && conn->bhc_completed_pkts > 0) {
+            ble_hs_flow_num_completed_pkts = (ble_hs_flow_num_completed_pkts >= conn->bhc_completed_pkts) ?
+                ble_hs_flow_num_completed_pkts - conn->bhc_completed_pkts : 0;
+            conn->bhc_completed_pkts = 0;
+        }
+    }
+#endif
     ble_hs_unlock();
 #endif
 }
